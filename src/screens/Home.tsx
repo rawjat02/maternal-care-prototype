@@ -5,7 +5,6 @@ import { Search, Home as HomeIcon, Phone } from "lucide-react";
 import StatusBar from "../components/StatusBar";
 import { patients } from "../data/patients";
 import { revealUp, fade, PAGE_TRANSITION } from "../lib/motion";
-import { setPendingCardRect } from "../lib/cardTransitionRect";
 
 type Filter = "all" | "pregnant" | "new-mother";
 
@@ -103,8 +102,7 @@ export default function Home() {
                 <motion.button
                   key={p.id}
                   exit={sharedExit}
-                  onClick={(e) => {
-                    setPendingCardRect(e.currentTarget.getBoundingClientRect());
+                  onClick={() => {
                     setClickedId(p.id);
                     navigate(`/patient/${p.id}`);
                   }}

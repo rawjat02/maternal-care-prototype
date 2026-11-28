@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { motion, useAnimate } from "motion/react";
+import { motion } from "motion/react";
 import { ChevronDown, Phone, FileText, Image as ImageIcon, CheckCircle2, Camera, Mic, X, Clock } from "lucide-react";
 import StatusBar from "../components/StatusBar";
 import Header from "../components/Header";
@@ -9,7 +9,6 @@ import { checklistQuestions } from "../data/script";
 import { useAppStore } from "../store/useAppStore";
 import { useOnline } from "../lib/useOnline";
 import { revealUp, PAGE_TRANSITION, CARD_SETTLE_DELAY } from "../lib/motion";
-import { peekPendingCardRect, clearPendingCardRect } from "../lib/cardTransitionRect";
 
 export default function PatientDetail() {
   const { id } = useParams();
@@ -21,8 +20,6 @@ export default function PatientDetail() {
   const storeVisits = useAppStore((s) => s.getVisits(id ?? ""));
   const markSynced = useAppStore((s) => s.markSynced);
   const online = useOnline();
-  const [shellScope, animateShell] = useAnimate();
-  const shellAppliedRef = useRef(false);
 
   // Simulates the "processed when internet is available" story: once connectivity
   // returns, any visit saved offline gets synced after a short delay.
@@ -34,32 +31,6 @@ export default function PatientDetail() {
     return () => timers.forEach(clearTimeout);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [online, id, storeVisits.length]);
-
-  // The card-shell "expand" effect: Motion's layoutId crossfade can't be
-  // suppressed for size-changing transitions (it pins opacity to a blended
-  // value for the whole animation), so instead of layoutId we measure the
-  // tapped home card's rect ourselves and manually tween the shell from
-  // there to its natural size — a plain tween, fully opaque throughout.
-  useLayoutEffect(() => {
-    if (shellAppliedRef.current) return;
-    const el = shellScope.current;
-    if (!el) return;
-    const sourceRect = peekPendingCardRect();
-    if (!sourceRect) return;
-    const finalRect = el.getBoundingClientRect();
-    if (finalRect.width === 0 || finalRect.height === 0) return;
-    shellAppliedRef.current = true;
-    clearPendingCardRect();
-    const scaleX = sourceRect.width / finalRect.width;
-    const scaleY = sourceRect.height / finalRect.height;
-    const x = sourceRect.left - finalRect.left;
-    const y = sourceRect.top - finalRect.top;
-    animateShell(el, { x, y, scaleX, scaleY }, { duration: 0 });
-    requestAnimationFrame(() => {
-      animateShell(el, { x: 0, y: 0, scaleX: 1, scaleY: 1 }, PAGE_TRANSITION);
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
 
   if (!patient) {
     return (
@@ -98,7 +69,7 @@ export default function PatientDetail() {
       initial={false}
     >
       <StatusBar />
-      <motion.div ref={shellScope} style={{ transformOrigin: "0 0" }} className="bg-white">
+      <div className="bg-white">
         <Header
           title={`${patient.name}'s details`}
           titleLayoutId="page-title"
@@ -175,7 +146,7 @@ export default function PatientDetail() {
             </motion.button>
           </div>
         </div>
-      </motion.div>
+      </div>
 
       <motion.div {...revealUp(2, CARD_SETTLE_DELAY)} className="bg-success-bg flex flex-col gap-4 px-4 pt-4 pb-10">
         <p className="text-[16px] font-semibold text-heading">Things to check today</p>
