@@ -1,16 +1,36 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { motion, AnimatePresence } from "motion/react";
-import { CircleHelp, CheckCircle2, Check, Calendar, Info, MessageSquareText } from "lucide-react";
+import {
+  CircleHelp,
+  CheckCircle2,
+  Check,
+  Calendar,
+  Info,
+  MessageSquareText,
+  Sun,
+  Ban,
+  Moon,
+  Leaf,
+  Sparkles,
+  type LucideIcon,
+} from "lucide-react";
 import StatusBar from "../components/StatusBar";
 import RecordingBar from "../components/RecordingBar";
 import { getPatient } from "../data/patients";
 import { checklistQuestions, type VisitDetail, type RecapPoint } from "../data/script";
-import { KIT_ITEMS } from "../data/kitItems";
+import { KIT_ITEMS, KIT_ADVICE, type AdviceIcon } from "../data/kitItems";
 import { useMicLevels } from "../lib/useMicLevels";
 import { useAudioChunks } from "../lib/useAudioChunks";
 import { useOnline } from "../lib/useOnline";
-import { classifyAudioChunk, classifyConsent, classifyPhoto, type ReadingId, type KitItemId } from "../lib/contextClassifier";
+import {
+  classifyAudioChunk,
+  classifyConsent,
+  classifyPhoto,
+  type ReadingId,
+  type KitItemId,
+  type AdviceResult,
+} from "../lib/contextClassifier";
 import { fade, revealUp } from "../lib/motion";
 import checklistIcon from "../assets/icons/checklist.svg";
 import CameraCapture, { type MediaItem } from "../components/CameraCapture";
@@ -20,7 +40,12 @@ type Phase = "consent" | "checklist";
 // is past) and takes over the centre of the screen; dismissing it returns
 // to whatever the checklist was showing, rather than ending the visit or
 // forcing a fixed linear order. Exactly one can be up at a time.
-type Interrupt = "medicine" | "visit" | "visitConfirmed" | null;
+// "medicineAdvice" only ever follows "medicine" (for items with real
+// follow-up guidance, per KIT_ADVICE) — "advice" is the general case,
+// AI-authored from whatever the ASHA just said (never a dose or schedule).
+type Interrupt = "medicine" | "medicineAdvice" | "advice" | "visit" | "visitConfirmed" | null;
+
+const ADVICE_ICONS: Record<AdviceIcon, LucideIcon> = { sun: Sun, ban: Ban, check: CheckCircle2, moon: Moon, leaf: Leaf };
 
 // How long the booking confirmation stays up before the checklist resumes
 // on its own — long enough to read, short enough not to stall the visit.
@@ -119,6 +144,40 @@ function StatusPill({
   );
 }
 
+// Shared look for both the fixed, Figma-verified per-item advice
+// (medicineAdvice) and the general AI-authored advice artifact — a
+// headline over a warm card of short, icon-led points.
+function AdviceCard({
+  headline,
+  points,
+  children,
+}: {
+  headline: string;
+  points: { icon: LucideIcon; text: string; emphasis?: boolean }[];
+  children?: ReactNode;
+}) {
+  return (
+    <div className="flex-1 flex flex-col gap-6 justify-center py-6">
+      <p className="text-[20px] font-semibold text-heading tracking-tight px-4">{headline}</p>
+      <div
+        className="rounded-2xl p-3 flex flex-col gap-3 mx-4"
+        style={{ background: "linear-gradient(90deg, #FFE0C2 0%, #FEF6DF 55%, #FBF7EB 100%)" }}
+      >
+        {points.map((p, i) => (
+          <div key={i} className="flex flex-col gap-3">
+            {i > 0 && <div className="h-px bg-white/70 w-full" />}
+            <div className="flex items-start gap-2">
+              <p.icon size={20} className="text-heading shrink-0" />
+              <p className={`flex-1 text-[14px] text-heading ${p.emphasis ? "font-semibold" : ""}`}>{p.text}</p>
+            </div>
+          </div>
+        ))}
+      </div>
+      {children}
+    </div>
+  );
+}
+
 // The intro reveals in three beats rather than all at once:
 // "bare"    — just the morphed-in shell, a static 00:00 timer and Help.
 // "chrome"  — everything else that *isn't* the prompt fades/wipes in:
@@ -141,8 +200,13 @@ export default function Recording() {
   const [checked, setChecked] = useState<Record<string, boolean>>({});
   const [interrupt, setInterrupt] = useState<Interrupt>(null);
   const [interruptKitItem, setInterruptKitItem] = useState<KitItemId | null>(null);
-  const [medicinesGiven, setMedicinesGiven] = useState<{ id: KitItemId; atSeconds: number }[]>([]);
-  const [visitBooked, setVisitBooked] = useState<{ dateIndex: number; atSeconds: number } | null>(null);
+  // The real clip from the moment an interrupt fired — carried from
+  // "medicine"/"visit" into the detail record handleStop builds, so its
+  // card can actually play back that moment (not just show a timestamp).
+  const [interruptClipUrl, setInterruptClipUrl] = useState<string | undefined>(undefined);
+  const [adviceContent, setAdviceContent] = useState<AdviceResult | null>(null);
+  const [medicinesGiven, setMedicinesGiven] = useState<{ id: KitItemId; atSeconds: number; clipUrl?: string }[]>([]);
+  const [visitBooked, setVisitBooked] = useState<{ dateIndex: number; atSeconds: number; clipUrl?: string } | null>(null);
   const [selectedDate, setSelectedDate] = useState(0);
   const [photos, setPhotos] = useState<MediaItem[]>([]);
   const [showCamera, setShowCamera] = useState(false);
@@ -157,6 +221,10 @@ export default function Recording() {
   );
   const [observations, setObservations] = useState<RecapPoint[]>([]);
   const [summaryPoints, setSummaryPoints] = useState<RecapPoint[]>([]);
+  // The real, live transcript of this visit — built from what the
+  // classifier actually heard in each chunk, timestamped and clip-backed.
+  // Also fed back to the classifier as rolling context (see transcriptRef).
+  const [transcript, setTranscript] = useState<RecapPoint[]>([]);
 
   const dates = useMemo(() => upcomingDates(3), []);
 
@@ -173,6 +241,10 @@ export default function Recording() {
   // Every kept chunk, in order — not just the useful ones — so the main
   // Recording play button can play back something close to the real session.
   const allClipUrlsRef = useRef<string[]>([]);
+  // Plain text of every transcript line so far, for rolling classifier
+  // context — kept separately from `transcript` state so the in-flight
+  // classify call always reads the latest value, not a stale closure.
+  const transcriptTextRef = useRef<string[]>([]);
 
   useEffect(() => {
     const t = setTimeout(() => setIntroStage("chrome"), BARE_TO_CHROME_MS);
@@ -205,8 +277,12 @@ export default function Recording() {
     allClipUrlsRef.current.push(clipUrl);
 
     classifyConsent(base64, mimeType)
-      .then((consented) => {
+      .then(({ consented, transcript_text }) => {
         setClassifyFailures(0);
+        if (transcript_text.trim()) {
+          transcriptTextRef.current.push(transcript_text);
+          setTranscript((t) => [...t, { time: formatSeconds(atSeconds), text: transcript_text, clipUrl }]);
+        }
         if (consented) {
           setSummaryPoints((o) => [
             ...o,
@@ -231,10 +307,19 @@ export default function Recording() {
     const atSeconds = secondsRef.current;
     const clipUrl = URL.createObjectURL(blob);
     allClipUrlsRef.current.push(clipUrl);
+    // Everything heard so far this visit, so the model doesn't judge this
+    // clip in a vacuum — without it, a topic spanning two chunks (e.g. the
+    // ASHA explaining a tablet side effect, then handing it over) can leave
+    // the UI showing nothing relevant until the final chunk lands.
+    const priorContext = transcriptTextRef.current.join("\n");
 
-    classifyAudioChunk(base64, mimeType)
+    classifyAudioChunk(base64, mimeType, priorContext || undefined)
       .then((result) => {
         setClassifyFailures(0);
+        if (result.transcript_text.trim()) {
+          transcriptTextRef.current.push(result.transcript_text);
+          setTranscript((t) => [...t, { time: formatSeconds(atSeconds), text: result.transcript_text, clipUrl }]);
+        }
         if (result.checked_symptoms.length > 0) {
           setChecked((c) => {
             const next = { ...c };
@@ -263,8 +348,17 @@ export default function Recording() {
         if (result.kit_item_given && interruptRef.current === null && !medicinesGivenRef.current.includes(result.kit_item_given)) {
           setInterrupt("medicine");
           setInterruptKitItem(result.kit_item_given);
+          setInterruptClipUrl(clipUrl);
+        } else if (result.advice && interruptRef.current === null) {
+          setInterrupt("advice");
+          setAdviceContent(result.advice);
+          setObservations((o) => [
+            ...o,
+            { time: formatSeconds(atSeconds), text: `${result.advice!.headline}: ${result.advice!.tips.join(" ")}`, clipUrl },
+          ]);
         } else if (result.advance_phase === "action" && interruptRef.current === null && !visitBookedRef.current) {
           setInterrupt("visit");
+          setInterruptClipUrl(clipUrl);
         }
       })
       .catch(() => {
@@ -296,13 +390,31 @@ export default function Recording() {
 
   function handleMedicineDone() {
     if (!interruptKitItem) return;
-    setMedicinesGiven((m) => [...m, { id: interruptKitItem, atSeconds: seconds }]);
+    setMedicinesGiven((m) => [...m, { id: interruptKitItem, atSeconds: seconds, clipUrl: interruptClipUrl }]);
+    // Items with real, Figma-verified follow-up guidance get a second step
+    // before returning to the checklist; others go straight back.
+    if (KIT_ADVICE[interruptKitItem]) {
+      setInterrupt("medicineAdvice");
+    } else {
+      setInterrupt(null);
+      setInterruptKitItem(null);
+      setInterruptClipUrl(undefined);
+    }
+  }
+
+  function handleMedicineAdviceDone() {
     setInterrupt(null);
     setInterruptKitItem(null);
+    setInterruptClipUrl(undefined);
+  }
+
+  function handleAdviceDone() {
+    setInterrupt(null);
+    setAdviceContent(null);
   }
 
   function handleVisitDone() {
-    setVisitBooked({ dateIndex: selectedDate, atSeconds: seconds });
+    setVisitBooked({ dateIndex: selectedDate, atSeconds: seconds, clipUrl: interruptClipUrl });
     setInterrupt("visitConfirmed");
   }
 
@@ -357,6 +469,7 @@ export default function Recording() {
         label: `${item.name} given`,
         value: item.schedule,
         time: formatSeconds(m.atSeconds),
+        clipUrl: m.clipUrl,
       });
     }
 
@@ -367,6 +480,7 @@ export default function Recording() {
         label: "Next visit",
         value: `${d.day}, ${d.date} ${d.month}`,
         time: formatSeconds(visitBooked.atSeconds),
+        clipUrl: visitBooked.clipUrl,
       });
     }
 
@@ -379,6 +493,7 @@ export default function Recording() {
         aiSuggestions: observations,
         discussionHighlights: summaryPoints,
         recordingClipUrls: allClipUrlsRef.current,
+        transcript,
       },
     });
   }
@@ -424,6 +539,22 @@ export default function Recording() {
                 </button>
                 <button onClick={() => setInterrupt("visit")} className="text-[10px] text-body underline cursor-pointer">
                   +Visit
+                </button>
+                <button
+                  onClick={() => {
+                    setInterrupt("advice");
+                    setAdviceContent({
+                      headline: `Rest advice for ${firstName}`,
+                      tips: [
+                        "Get someone else to fetch the water for now.",
+                        "Lie down for two hours during the day.",
+                        "On her left side, with a cloth under her knees.",
+                      ],
+                    });
+                  }}
+                  className="text-[10px] text-body underline cursor-pointer"
+                >
+                  +Advice
                 </button>
               </div>
             )}
@@ -556,6 +687,35 @@ export default function Recording() {
                         Mark as done
                       </button>
                     </div>
+                  )}
+
+                  {interrupt === "medicineAdvice" && interruptKitItem && KIT_ADVICE[interruptKitItem] && (
+                    <AdviceCard
+                      headline={KIT_ADVICE[interruptKitItem]!.headline.replace("{name}", firstName ?? "her")}
+                      points={KIT_ADVICE[interruptKitItem]!.points.map((p) => ({
+                        icon: ADVICE_ICONS[p.icon],
+                        text: p.text,
+                        emphasis: p.emphasis,
+                      }))}
+                    >
+                      <button
+                        onClick={handleMedicineAdviceDone}
+                        className="bg-white h-12 rounded-[10px] flex items-center justify-center text-[14px] font-semibold text-primary mx-4 cursor-pointer"
+                      >
+                        Mark as done
+                      </button>
+                    </AdviceCard>
+                  )}
+
+                  {interrupt === "advice" && adviceContent && (
+                    <AdviceCard headline={adviceContent.headline} points={adviceContent.tips.map((text) => ({ icon: Sparkles, text }))}>
+                      <button
+                        onClick={handleAdviceDone}
+                        className="bg-white h-12 rounded-[10px] flex items-center justify-center text-[14px] font-semibold text-primary mx-4 cursor-pointer"
+                      >
+                        Mark as done
+                      </button>
+                    </AdviceCard>
                   )}
 
                   {interrupt === "visit" && (

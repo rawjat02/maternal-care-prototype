@@ -274,6 +274,7 @@ export default function MeetingSummary() {
     aiSuggestions?: RecapPoint[];
     discussionHighlights?: RecapPoint[];
     recordingClipUrls?: string[];
+    transcript?: RecapPoint[];
   };
   const fromPhotos = state.fromPhotos ?? false;
   // Nothing here is pre-filled — these only exist when the live recording
@@ -283,6 +284,7 @@ export default function MeetingSummary() {
   const liveAiSuggestions = state.aiSuggestions ?? [];
   const liveDiscussionHighlights = state.discussionHighlights ?? [];
   const recordingClipUrls = state.recordingClipUrls ?? [];
+  const liveTranscript = state.transcript ?? [];
   const [photos, setPhotos] = useState<string[]>(state.photos ?? []);
   const [showTranscript, setShowTranscript] = useState(false);
 
@@ -565,15 +567,27 @@ export default function MeetingSummary() {
           onClick={() => setShowTranscript(false)}
         >
           <div
-            className="bg-white rounded-t-[32px] w-full max-w-[390px] max-h-[70vh] overflow-y-auto p-6 flex flex-col gap-3"
+            className="bg-white rounded-t-[32px] w-full max-w-[390px] max-h-[70vh] overflow-y-auto p-6 flex flex-col gap-4"
             onClick={(e) => e.stopPropagation()}
           >
             <p className="text-[18px] font-semibold text-heading mb-2">Full transcript</p>
-            {script.transcript.map((line, i) => (
-              <p key={i} className="text-[14px] text-body leading-5">
-                {line}
-              </p>
-            ))}
+            {liveTranscript.length === 0 ? (
+              <p className="text-[14px] text-body">No transcript was captured for this visit.</p>
+            ) : (
+              liveTranscript.map((line, i) => (
+                <div key={i} className="flex flex-col gap-1.5">
+                  <div className="self-start">
+                    <ClipChip
+                      time={line.time}
+                      clipUrl={line.clipUrl}
+                      playing={clipPlayer.playingId === `transcript-${i}`}
+                      onPlay={() => line.clipUrl && clipPlayer.play(`transcript-${i}`, [line.clipUrl])}
+                    />
+                  </div>
+                  <p className="text-[14px] text-body leading-5 whitespace-pre-line">{line.text}</p>
+                </div>
+              ))
+            )}
           </div>
         </div>
       )}

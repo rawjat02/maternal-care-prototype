@@ -64,6 +64,10 @@ export default function ClassifierHarness() {
 
       {result && (
         <div style={{ marginTop: 16, padding: 16, background: "#f6ffed", border: "1px solid #b7eb8f", borderRadius: 8 }}>
+          <p style={{ fontWeight: 600, marginBottom: 8 }}>transcript_text</p>
+          <p style={{ marginBottom: 12, whiteSpace: "pre-wrap", color: result.transcript_text ? undefined : "#999" }}>
+            {result.transcript_text || "(empty)"}
+          </p>
           <p style={{ fontWeight: 600, marginBottom: 8 }}>checked_symptoms</p>
           <ul style={{ marginBottom: 12 }}>
             {result.checked_symptoms.length === 0 && <li style={{ color: "#999" }}>none</li>}
@@ -89,6 +93,10 @@ export default function ClassifierHarness() {
           </p>
           <p>
             <span style={{ fontWeight: 600 }}>summary_point:</span> {result.summary_point ?? "none"}
+          </p>
+          <p style={{ marginBottom: 4 }}>
+            <span style={{ fontWeight: 600 }}>advice:</span>{" "}
+            {result.advice ? `${result.advice.headline} — ${result.advice.tips.join(" / ")}` : "none"}
           </p>
           <p>
             <span style={{ fontWeight: 600 }}>advance_phase:</span> {result.advance_phase}

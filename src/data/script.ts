@@ -39,50 +39,16 @@ export type RecapPoint = {
 };
 
 export type VisitScript = {
-  transcript: string[];
   recordingLabel: string;
 };
 
 const defaultScript: VisitScript = {
-  transcript: [
-    "ASHA: Namaste! How are you feeling today?",
-    "Woman: I'm okay, a little tired.",
-    "ASHA: Any bleeding or unusual pain since the last visit?",
-    "Woman: No, nothing like that.",
-    "ASHA: Good. Are you taking your tablets regularly?",
-    "Woman: Yes, every morning.",
-    "ASHA: Great, let's note that down and check your weight.",
-  ],
   recordingLabel: "10:12",
 };
 
 export const visitScripts: Record<string, VisitScript> = {
-  "urmi-devi": {
-    transcript: [
-      "ASHA: Namaste Urmi! How are you feeling this week?",
-      "Urmi: A little tired, but otherwise fine.",
-      "ASHA: Any bleeding, headaches, or swelling in your feet?",
-      "Urmi: No bleeding. Feet are a little swollen in the evening.",
-      "ASHA: Okay, we'll keep an eye on that. Is the baby moving normally?",
-      "Urmi: Yes, especially at night.",
-      "ASHA: Good. Let's check your haemoglobin reading from the last test — 11.8 g/dl, so you're not anaemic. One IFA tablet a day is enough.",
-      "ASHA: I'd also like you to visit the CHC this week for a routine checkup.",
-      "Urmi: Okay, I can go on Monday.",
-    ],
-    recordingLabel: "10:12",
-  },
-  "meena-rani": {
-    transcript: [
-      "ASHA: Namaste Meena! How is the baby doing?",
-      "Meena: She's feeding well and sleeping better now.",
-      "ASHA: Wonderful. Are you only breastfeeding, or has she had anything else?",
-      "Meena: Only breastmilk so far.",
-      "ASHA: Perfect, please continue that exclusively until 6 months.",
-      "ASHA: Her next immunisation is due soon — let's pick a day this week.",
-      "Meena: Wednesday works for me.",
-    ],
-    recordingLabel: "07:48",
-  },
+  "urmi-devi": { recordingLabel: "10:12" },
+  "meena-rani": { recordingLabel: "07:48" },
 };
 
 export function getScript(patientId: string): VisitScript {
