@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { motion, AnimatePresence } from "motion/react";
-import { Send, BadgeCheck } from "lucide-react";
+import { Send } from "lucide-react";
 import StatusBar from "../components/StatusBar";
 import Header from "../components/Header";
 import { getPatient } from "../data/patients";
 import { useAppStore } from "../store/useAppStore";
 import { fade, revealUp } from "../lib/motion";
+import checkmarkStarburst from "../assets/icons/checkmark_starburst.svg";
 
 export default function SendToAnm() {
   const { id, visitId } = useParams();
@@ -46,7 +47,7 @@ export default function SendToAnm() {
               transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
               className="bg-success-bg rounded-[24px] p-4 flex flex-col items-center gap-4"
             >
-              <BadgeCheck size={48} className="text-success" />
+              <img src={checkmarkStarburst} alt="" className="size-12" />
               <div className="flex flex-col gap-1 text-center">
                 <p className="text-[16px] font-semibold text-heading">Details sent to Anita Mishra</p>
                 <p className="text-[14px] text-body">ANM, Rampur PHC</p>
