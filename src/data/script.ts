@@ -12,23 +12,12 @@ export const checklistQuestions = [
   { id: "tablets", label: "Is she taking medicines on time?", icon: tablets },
 ];
 
-export type Suggestion = {
-  title: string;
-  detail: string;
-  card: { label: string; value: string; tags: { icon: "clock" | "apple"; label: string }[] };
-};
-
-export type ActionItem = {
-  title: string;
-  dates: { day: string; date: string; month: string }[];
-};
-
 // Visit details, AI suggestions and the discussion summary are no longer
 // seeded per patient — they're captured live from what actually happened in
-// the recording (readings read aloud, symptoms checked, things said worth
-// flagging or noting) and handed to the Meeting notes screen via navigation
-// state. See VisitDetail/RecapPoint below for the shapes Recording.tsx
-// builds and MeetingSummary.tsx renders.
+// the recording (readings read aloud, symptoms checked, kit items given,
+// visits booked, things said worth flagging or noting) and handed to the
+// Meeting notes screen via navigation state. See VisitDetail/RecapPoint
+// below for the shapes Recording.tsx builds and MeetingSummary.tsx renders.
 
 export type VisitDetail = {
   id: string;
@@ -50,33 +39,11 @@ export type RecapPoint = {
 };
 
 export type VisitScript = {
-  suggestion: Suggestion;
-  action: ActionItem;
   transcript: string[];
   recordingLabel: string;
 };
 
 const defaultScript: VisitScript = {
-  suggestion: {
-    title: "Give IFA tablets.",
-    detail: "Standard antenatal dose — one tablet a day, on an empty stomach.",
-    card: {
-      label: "IFA Tablets",
-      value: "30 nos",
-      tags: [
-        { icon: "clock", label: "1 per day" },
-        { icon: "apple", label: "On empty stomach" },
-      ],
-    },
-  },
-  action: {
-    title: "Ask her to visit the CHC for a checkup.",
-    dates: [
-      { day: "Mon", date: "29", month: "Jun" },
-      { day: "Tue", date: "30", month: "Jun" },
-      { day: "Wed", date: "1", month: "Jul" },
-    ],
-  },
   transcript: [
     "ASHA: Namaste! How are you feeling today?",
     "Woman: I'm okay, a little tired.",
@@ -91,26 +58,6 @@ const defaultScript: VisitScript = {
 
 export const visitScripts: Record<string, VisitScript> = {
   "urmi-devi": {
-    suggestion: {
-      title: "Give IFA tablets to Urmi.",
-      detail: "Hb 11.8 g/dl — not anaemic, so one tablet a day.",
-      card: {
-        label: "IFA Tablets",
-        value: "30 nos",
-        tags: [
-          { icon: "clock", label: "1 per day" },
-          { icon: "apple", label: "On empty stomach" },
-        ],
-      },
-    },
-    action: {
-      title: "Ask Urmi to visit the CHC for a checkup.",
-      dates: [
-        { day: "Mon", date: "29", month: "Jun" },
-        { day: "Tue", date: "30", month: "Jun" },
-        { day: "Wed", date: "1", month: "Jul" },
-      ],
-    },
     transcript: [
       "ASHA: Namaste Urmi! How are you feeling this week?",
       "Urmi: A little tired, but otherwise fine.",
@@ -125,26 +72,6 @@ export const visitScripts: Record<string, VisitScript> = {
     recordingLabel: "10:12",
   },
   "meena-rani": {
-    suggestion: {
-      title: "Recommend exclusive breastfeeding.",
-      detail: "Baby is 3 months old — reinforce no water or outside milk yet.",
-      card: {
-        label: "Breastfeeding",
-        value: "On demand",
-        tags: [
-          { icon: "clock", label: "Every 2-3 hrs" },
-          { icon: "apple", label: "No water/formula" },
-        ],
-      },
-    },
-    action: {
-      title: "Schedule baby's next immunisation.",
-      dates: [
-        { day: "Wed", date: "1", month: "Jul" },
-        { day: "Thu", date: "2", month: "Jul" },
-        { day: "Fri", date: "3", month: "Jul" },
-      ],
-    },
     transcript: [
       "ASHA: Namaste Meena! How is the baby doing?",
       "Meena: She's feeding well and sleeping better now.",

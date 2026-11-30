@@ -1,20 +1,30 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { motion, AnimatePresence } from "motion/react";
-import { CircleHelp, CheckCircle2, Check, Clock, Apple, Calendar, Info } from "lucide-react";
+import { CircleHelp, CheckCircle2, Check, Calendar, Info, MessageSquareText } from "lucide-react";
 import StatusBar from "../components/StatusBar";
 import RecordingBar from "../components/RecordingBar";
 import { getPatient } from "../data/patients";
-import { checklistQuestions, getScript, type VisitDetail, type RecapPoint } from "../data/script";
+import { checklistQuestions, type VisitDetail, type RecapPoint } from "../data/script";
+import { KIT_ITEMS } from "../data/kitItems";
 import { useMicLevels } from "../lib/useMicLevels";
 import { useAudioChunks } from "../lib/useAudioChunks";
 import { useOnline } from "../lib/useOnline";
-import { classifyAudioChunk, classifyConsent, classifyPhoto, type ReadingId } from "../lib/contextClassifier";
+import { classifyAudioChunk, classifyConsent, classifyPhoto, type ReadingId, type KitItemId } from "../lib/contextClassifier";
 import { fade, revealUp } from "../lib/motion";
 import checklistIcon from "../assets/icons/checklist.svg";
 import CameraCapture, { type MediaItem } from "../components/CameraCapture";
 
-type Phase = "consent" | "checklist" | "suggestion" | "artifact";
+type Phase = "consent" | "checklist";
+// An interrupt can fire at any point during "checklist" (i.e. once consent
+// is past) and takes over the centre of the screen; dismissing it returns
+// to whatever the checklist was showing, rather than ending the visit or
+// forcing a fixed linear order. Exactly one can be up at a time.
+type Interrupt = "medicine" | "visit" | "visitConfirmed" | null;
+
+// How long the booking confirmation stays up before the checklist resumes
+// on its own — long enough to read, short enough not to stall the visit.
+const VISIT_CONFIRMED_MS = 2000;
 
 const READING_LABELS: Record<ReadingId, string> = {
   weight: "Weight",
@@ -28,6 +38,21 @@ function formatSeconds(total: number) {
     .toString()
     .padStart(2, "0");
   return `${m}:${s}`;
+}
+
+const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// Real calendar dates relative to today, not placeholders — so the date
+// picker is correct whenever a visit actually happens, demo or otherwise.
+function upcomingDates(count: number) {
+  const out: { day: string; date: string; month: string }[] = [];
+  for (let i = 1; i <= count; i++) {
+    const d = new Date();
+    d.setDate(d.getDate() + i);
+    out.push({ day: DAY_NAMES[d.getDay()], date: String(d.getDate()), month: MONTH_NAMES[d.getMonth()] });
+  }
+  return out;
 }
 
 // Reveals a line word by word. `startIndex` lets a second line continue the
@@ -52,10 +77,9 @@ function AnimatedWords({ text, startIndex, perWordDelay }: { text: string; start
   );
 }
 
-// Stays mounted across phase changes (consent -> checklist prompt ->
-// suggestion -> artifact) so it never re-plays an entrance animation or
-// flickers — only its text/style update in place. Only the full checklist
-// view (its own, separate layout) doesn't use this.
+// Stays mounted across phase/interrupt changes so it never re-plays an
+// entrance animation or flickers — only its text/style update in place.
+// Only the full checklist view (its own, separate layout) doesn't use this.
 function StatusPill({
   variant,
   doneCount,
@@ -63,7 +87,10 @@ function StatusPill({
   name,
   onClick,
 }: {
-  variant: "gradient" | "success";
+  // "gradient" is the only state Figma actually uses while listening —
+  // including while a medicine/visit artifact is up. "danger" is reserved
+  // for a tier-3 sign (not wired up yet) and matches Figma's own red exactly.
+  variant: "gradient" | "danger";
   doneCount: number;
   total: number;
   name?: string;
@@ -73,7 +100,7 @@ function StatusPill({
     <div
       onClick={onClick}
       className={`rounded-[24px] px-4 py-2 min-h-12 flex items-center gap-4 ${onClick ? "cursor-pointer" : ""} ${
-        variant === "success" ? "bg-success-bg" : ""
+        variant === "danger" ? "bg-danger-bg" : ""
       }`}
       style={
         variant === "gradient"
@@ -84,7 +111,7 @@ function StatusPill({
           : undefined
       }
     >
-      <p className="flex-1 text-[14px] text-heading">
+      <p className={`flex-1 text-[14px] ${variant === "danger" ? "text-danger" : "text-heading"}`}>
         <span className="font-semibold">{doneCount} out of {total}</span> checks done for {name}
       </p>
       <img src={checklistIcon} className="size-6 shrink-0" alt="" />
@@ -104,7 +131,6 @@ export default function Recording() {
   const { id } = useParams();
   const navigate = useNavigate();
   const patient = getPatient(id);
-  const script = useMemo(() => getScript(id ?? ""), [id]);
 
   const [seconds, setSeconds] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -113,10 +139,10 @@ export default function Recording() {
   // Opened manually (tap) or automatically when proactive classification can't run.
   const [checklistCollapsed, setChecklistCollapsed] = useState(true);
   const [checked, setChecked] = useState<Record<string, boolean>>({});
-  const [suggestionDone, setSuggestionDone] = useState(false);
-  const [suggestionDoneAt, setSuggestionDoneAt] = useState<number | null>(null);
-  const [actionDone, setActionDone] = useState(false);
-  const [actionDoneAt, setActionDoneAt] = useState<number | null>(null);
+  const [interrupt, setInterrupt] = useState<Interrupt>(null);
+  const [interruptKitItem, setInterruptKitItem] = useState<KitItemId | null>(null);
+  const [medicinesGiven, setMedicinesGiven] = useState<{ id: KitItemId; atSeconds: number }[]>([]);
+  const [visitBooked, setVisitBooked] = useState<{ dateIndex: number; atSeconds: number } | null>(null);
   const [selectedDate, setSelectedDate] = useState(0);
   const [photos, setPhotos] = useState<MediaItem[]>([]);
   const [showCamera, setShowCamera] = useState(false);
@@ -132,10 +158,18 @@ export default function Recording() {
   const [observations, setObservations] = useState<RecapPoint[]>([]);
   const [summaryPoints, setSummaryPoints] = useState<RecapPoint[]>([]);
 
-  // Kept fresh every render so the async classify callback can read "when
-  // was this chunk actually recorded" without a stale closure.
+  const dates = useMemo(() => upcomingDates(3), []);
+
+  // Kept fresh every render so the async classify callback can read current
+  // values without a stale closure — same pattern for all of these.
   const secondsRef = useRef(0);
   secondsRef.current = seconds;
+  const interruptRef = useRef<Interrupt>(null);
+  interruptRef.current = interrupt;
+  const medicinesGivenRef = useRef<KitItemId[]>([]);
+  medicinesGivenRef.current = medicinesGiven.map((m) => m.id);
+  const visitBookedRef = useRef(false);
+  visitBookedRef.current = visitBooked !== null;
   // Every kept chunk, in order — not just the useful ones — so the main
   // Recording play button can play back something close to the real session.
   const allClipUrlsRef = useRef<string[]>([]);
@@ -162,11 +196,24 @@ export default function Recording() {
   // Consent: every ~6s while on the consent screen, Gemini listens for a
   // clear "yes" from the patient and auto-advances — tapping the screen
   // remains the manual fallback if it's missed or there's no connectivity.
-  useAudioChunks(!paused && introStarted && phase === "consent", 6000, (base64, mimeType) => {
+  // The clip is kept from the first chunk regardless of the classification
+  // result, so the consent exchange is part of the final recording — not
+  // just detected and discarded — in case it's ever contested later.
+  useAudioChunks(!paused && introStarted && phase === "consent", 6000, (base64, mimeType, blob) => {
+    const atSeconds = secondsRef.current;
+    const clipUrl = URL.createObjectURL(blob);
+    allClipUrlsRef.current.push(clipUrl);
+
     classifyConsent(base64, mimeType)
       .then((consented) => {
         setClassifyFailures(0);
-        if (consented) setPhase("checklist");
+        if (consented) {
+          setSummaryPoints((o) => [
+            ...o,
+            { time: formatSeconds(atSeconds), text: `${patient?.name ?? "She"} gave verbal consent to be recorded.`, clipUrl },
+          ]);
+          setPhase("checklist");
+        }
       })
       .catch(() => {
         setClassifyFailures((n) => n + 1);
@@ -174,10 +221,12 @@ export default function Recording() {
   });
 
   // Live context classification: every ~8s of real speech, Gemini decides
-  // which checklist items were just covered, any clinical readings read
-  // aloud, anything worth flagging to the ANM or noting in the recap, and
-  // whether the conversation has moved on — all driving state automatically,
-  // with manual taps always left as the fallback if a chunk is missed or wrong.
+  // which checklist items were just covered, any clinical readings or kit
+  // items given, anything worth flagging to the ANM or noting in the recap,
+  // and whether a follow-up visit is being booked — all driving state
+  // automatically, with manual taps always left as the fallback. A new
+  // medicine/visit interrupt only fires if nothing is already showing, and
+  // never for a kit item already given or a visit already booked.
   useAudioChunks(!paused && introStarted && phase !== "consent", 8000, (base64, mimeType, blob) => {
     const atSeconds = secondsRef.current;
     const clipUrl = URL.createObjectURL(blob);
@@ -211,10 +260,11 @@ export default function Recording() {
         if (result.summary_point) {
           setSummaryPoints((o) => [...o, { time: formatSeconds(atSeconds), text: result.summary_point!, clipUrl }]);
         }
-        if (result.advance_phase === "suggestion") {
-          setPhase((p) => (p === "checklist" ? "suggestion" : p));
-        } else if (result.advance_phase === "action") {
-          setPhase((p) => (p === "checklist" || p === "suggestion" ? "artifact" : p));
+        if (result.kit_item_given && interruptRef.current === null && !medicinesGivenRef.current.includes(result.kit_item_given)) {
+          setInterrupt("medicine");
+          setInterruptKitItem(result.kit_item_given);
+        } else if (result.advance_phase === "action" && interruptRef.current === null && !visitBookedRef.current) {
+          setInterrupt("visit");
         }
       })
       .catch(() => {
@@ -242,7 +292,27 @@ export default function Recording() {
   const promptText =
     doneCount === 0
       ? `Ask ${firstName} how she's been feeling the past few days.`
-      : nextQuestion?.label ?? "All checks done — move to the suggestion.";
+      : nextQuestion?.label ?? "All checks done for now.";
+
+  function handleMedicineDone() {
+    if (!interruptKitItem) return;
+    setMedicinesGiven((m) => [...m, { id: interruptKitItem, atSeconds: seconds }]);
+    setInterrupt(null);
+    setInterruptKitItem(null);
+  }
+
+  function handleVisitDone() {
+    setVisitBooked({ dateIndex: selectedDate, atSeconds: seconds });
+    setInterrupt("visitConfirmed");
+  }
+
+  // The booking confirmation is brief and dismisses itself — the ASHA
+  // doesn't need to tap anything to get back to the conversation.
+  useEffect(() => {
+    if (interrupt !== "visitConfirmed") return;
+    const t = setTimeout(() => setInterrupt(null), VISIT_CONFIRMED_MS);
+    return () => clearTimeout(t);
+  }, [interrupt]);
 
   // A photo is scanned once, in the background — never blocks the capture
   // flow, and silently does nothing if it fails or finds nothing worth noting.
@@ -279,21 +349,24 @@ export default function Recording() {
         time: formatSeconds(seconds),
       });
     }
-    if (suggestionDone) {
+
+    for (const m of medicinesGiven) {
+      const item = KIT_ITEMS[m.id];
       liveVisitDetails.push({
-        id: "ifa",
-        label: "IFA tablets given",
-        value: script.suggestion.card.value,
-        time: formatSeconds(suggestionDoneAt ?? seconds),
+        id: `medicine-${m.id}`,
+        label: `${item.name} given`,
+        value: item.schedule,
+        time: formatSeconds(m.atSeconds),
       });
     }
-    if (actionDone) {
-      const d = script.action.dates[selectedDate];
+
+    if (visitBooked) {
+      const d = dates[visitBooked.dateIndex];
       liveVisitDetails.push({
         id: "next",
         label: "Next visit",
         value: `${d.day}, ${d.date} ${d.month}`,
-        time: formatSeconds(actionDoneAt ?? seconds),
+        time: formatSeconds(visitBooked.atSeconds),
       });
     }
 
@@ -301,8 +374,6 @@ export default function Recording() {
       state: {
         seconds,
         checklistDone: doneCount,
-        suggestionDone,
-        actionDone,
         photos: photos.map((p) => p.url),
         visitDetails: liveVisitDetails,
         aiSuggestions: observations,
@@ -332,9 +403,31 @@ export default function Recording() {
         ) : (
           <>
         <div className="flex items-center justify-between p-4">
-          <button className="flex items-center gap-1.5 text-[12px] font-semibold text-heading cursor-pointer">
-            <CircleHelp size={16} /> Help
-          </button>
+          <div className="flex items-center gap-3">
+            <button className="flex items-center gap-1.5 text-[12px] font-semibold text-heading cursor-pointer">
+              <CircleHelp size={16} /> Help
+            </button>
+            {/* Dev-only manual triggers: never shipped in a production build
+                (import.meta.env.DEV is inlined to false and dead-code
+                eliminated) — a safety net for rehearsing/recording the demo
+                without depending on live classification catching every cue. */}
+            {import.meta.env.DEV && introStarted && !interrupt && (
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => {
+                    setInterrupt("medicine");
+                    setInterruptKitItem("iron_folic_acid");
+                  }}
+                  className="text-[10px] text-body underline cursor-pointer"
+                >
+                  +Rx
+                </button>
+                <button onClick={() => setInterrupt("visit")} className="text-[10px] text-body underline cursor-pointer">
+                  +Visit
+                </button>
+              </div>
+            )}
+          </div>
           {introStarted && (
             <motion.button
               initial={{ opacity: 0 }}
@@ -349,7 +442,7 @@ export default function Recording() {
         </div>
 
         <div className="flex-1 flex flex-col gap-4 p-4 min-h-0 overflow-y-auto">
-          {phase === "checklist" && checklistOpen ? (
+          {!interrupt && phase === "checklist" && checklistOpen ? (
             <motion.div
               {...revealUp(1)}
               className="rounded-[24px] py-4 flex flex-col gap-6"
@@ -359,7 +452,7 @@ export default function Recording() {
               }}
             >
               <button
-                onClick={() => (doneCount === checklistQuestions.length ? setPhase("suggestion") : setChecklistCollapsed((c) => !c))}
+                onClick={() => setChecklistCollapsed((c) => !c)}
                 className="px-4 flex items-center justify-between gap-4 text-[14px] text-heading text-left cursor-pointer"
               >
                 <span>
@@ -404,9 +497,9 @@ export default function Recording() {
             </motion.div>
           ) : (
             <>
-              {/* Persists across consent/checklist-prompt/suggestion/artifact —
-                  mounted once, so it never re-plays its entrance or flickers
-                  when the phase (and therefore the prompt below) changes. */}
+              {/* Persists across phase/interrupt changes — mounted once, so
+                  it never re-plays its entrance or flickers when the centre
+                  content below changes. */}
               {introStarted && (
                 <motion.div
                   initial={{ clipPath: "inset(0 100% 0 0)" }}
@@ -414,34 +507,127 @@ export default function Recording() {
                   transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
                 >
                   <StatusPill
-                    variant={phase === "suggestion" || phase === "artifact" ? "success" : "gradient"}
+                    variant="gradient"
                     doneCount={doneCount}
                     total={checklistQuestions.length}
                     name={firstName}
                     onClick={
-                      phase === "consent"
-                        ? () => setPhase("checklist")
-                        : phase === "checklist"
-                          ? () => setChecklistCollapsed(false)
-                          : undefined
+                      interrupt
+                        ? undefined
+                        : phase === "consent"
+                          ? () => setPhase("checklist")
+                          : () => setChecklistCollapsed(false)
                     }
                   />
                 </motion.div>
               )}
 
-              {/* Only this part — the prompt and its artifact — transitions
-                  when the phase advances; everything above and below it
+              {/* Only this part — the prompt, or whichever artifact is
+                  interrupting — transitions; everything above and below it
                   (the pill, the header, the recorder bar) stays put. */}
               <AnimatePresence mode="wait">
                 <motion.div
-                  key={phase}
+                  key={interrupt ?? phase}
                   initial={{ opacity: 0, y: 12 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -12 }}
                   transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
                   className="flex-1 flex flex-col"
                 >
-                  {phase === "consent" && introStage === "message" && (
+                  {interrupt === "medicine" && interruptKitItem && (
+                    <div className="flex-1 flex flex-col gap-6 justify-center py-6">
+                      <div className="flex flex-col gap-3 px-4 text-left">
+                        <p className="text-[20px] font-semibold text-heading tracking-tight">
+                          Give {KIT_ITEMS[interruptKitItem].name} to {firstName}.
+                        </p>
+                        <p className="text-[16px] text-heading">{KIT_ITEMS[interruptKitItem].useFor}</p>
+                      </div>
+                      <div
+                        className="rounded-2xl p-3 flex flex-col gap-2 mx-4"
+                        style={{ background: "linear-gradient(135deg, #FFF3E0 0%, #FBF7EB 60%, #FDF6E3 100%)" }}
+                      >
+                        <p className="text-[16px] font-semibold text-heading">{KIT_ITEMS[interruptKitItem].name}</p>
+                        <p className="text-[14px] text-heading">{KIT_ITEMS[interruptKitItem].schedule}</p>
+                      </div>
+                      <button
+                        onClick={handleMedicineDone}
+                        className="bg-white h-12 rounded-[10px] flex items-center justify-center text-[14px] font-semibold text-primary mx-4 cursor-pointer"
+                      >
+                        Mark as done
+                      </button>
+                    </div>
+                  )}
+
+                  {interrupt === "visit" && (
+                    <div className="flex-1 flex flex-col gap-6 justify-center py-6">
+                      <p className="text-[20px] font-semibold text-heading tracking-tight text-left px-4">
+                        Ask {firstName} to visit the CHC for a checkup.
+                      </p>
+                      <div className="bg-primary-light rounded-2xl p-3 flex flex-col gap-4 mx-4">
+                        <div className="flex flex-col gap-3 items-center">
+                          <p className="text-[16px] font-semibold text-heading">Select date</p>
+                          <div className="flex gap-2 w-full">
+                            {dates.map((d, i) => (
+                              <button
+                                key={i}
+                                onClick={() => setSelectedDate(i)}
+                                className={`flex-1 rounded-2xl py-3 flex flex-col items-center cursor-pointer ${
+                                  selectedDate === i ? "bg-primary text-white" : "bg-white text-heading"
+                                }`}
+                              >
+                                <span className="text-[12px]">{d.day}</span>
+                                <span className="text-[18px]">{d.date}</span>
+                                <span className="text-[12px] font-semibold">{d.month}</span>
+                              </button>
+                            ))}
+                          </div>
+                          <button className="flex items-center gap-2 text-[14px] font-semibold text-primary pt-1 cursor-pointer">
+                            <Calendar size={24} /> Pick a date
+                          </button>
+                        </div>
+                        <button
+                          onClick={handleVisitDone}
+                          className="bg-white h-12 rounded-[10px] flex items-center justify-center text-[14px] font-semibold text-primary cursor-pointer"
+                        >
+                          Mark as done
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {interrupt === "visitConfirmed" && visitBooked && (
+                    <div className="flex-1 flex flex-col items-center justify-center gap-3 px-4 text-center">
+                      <motion.div
+                        initial={{ scale: 0, opacity: 0 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        transition={{ type: "spring", stiffness: 320, damping: 16 }}
+                      >
+                        <CheckCircle2 size={48} className="text-success" />
+                      </motion.div>
+                      <motion.p
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.25, delay: 0.1 }}
+                        className="text-[20px] font-semibold text-heading tracking-tight"
+                      >
+                        Visit booked for {dates[visitBooked.dateIndex].day}, {dates[visitBooked.dateIndex].date}{" "}
+                        {dates[visitBooked.dateIndex].month}.
+                      </motion.p>
+                      <motion.div
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.25, delay: 0.2 }}
+                        className="bg-neutral-light rounded-[10px] px-3 py-2 flex items-start gap-2.5 w-full text-left"
+                      >
+                        <MessageSquareText size={16} className="text-body shrink-0 mt-0.5" />
+                        <p className="flex-1 text-[12px] text-body">
+                          {firstName} will get the date and details over a text message.
+                        </p>
+                      </motion.div>
+                    </div>
+                  )}
+
+                  {!interrupt && phase === "consent" && introStage === "message" && (
                     <div
                       onClick={() => setPhase("checklist")}
                       className="flex-1 flex flex-col items-start justify-center text-left px-4 cursor-pointer"
@@ -461,7 +647,7 @@ export default function Recording() {
                     </div>
                   )}
 
-                  {phase === "checklist" && (
+                  {!interrupt && phase === "checklist" && (
                     <div className="flex-1 flex flex-col justify-center gap-4 px-4 py-6">
                       <p className="text-[20px] font-semibold text-heading tracking-tight leading-7">{promptText}</p>
                       <div className="flex flex-col items-center gap-3">
@@ -476,84 +662,6 @@ export default function Recording() {
                           className="flex items-center gap-1.5 text-[12px] font-semibold text-heading cursor-pointer"
                         >
                           <Check size={16} /> Mark as done
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {phase === "suggestion" && (
-                    <div className="flex-1 flex flex-col gap-6 justify-center py-6">
-                      <div className="flex flex-col gap-3 px-4 text-left">
-                        <p className="text-[20px] font-semibold text-heading tracking-tight">{script.suggestion.title}</p>
-                        <p className="text-[16px] text-heading">{script.suggestion.detail}</p>
-                      </div>
-                      <div
-                        className="rounded-2xl p-3 flex flex-col gap-4 mx-4"
-                        style={{ background: "linear-gradient(135deg, #FFF3E0 0%, #FBF7EB 60%, #FDF6E3 100%)" }}
-                      >
-                        <div className="flex items-center justify-between text-[16px] text-heading">
-                          <p className="font-semibold">{script.suggestion.card.label}</p>
-                          <p>{script.suggestion.card.value}</p>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {script.suggestion.card.tags.map((tag) => (
-                            <div key={tag.label} className="bg-white rounded-2xl px-2 py-1 flex items-center gap-1">
-                              {tag.icon === "clock" ? <Clock size={20} /> : <Apple size={20} />}
-                              <span className="text-[14px] text-heading">{tag.label}</span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                      <button
-                        onClick={() => {
-                          setSuggestionDone(true);
-                          setSuggestionDoneAt(seconds);
-                          setPhase("artifact");
-                        }}
-                        disabled={suggestionDone}
-                        className="bg-white h-12 rounded-[10px] flex items-center justify-center text-[14px] font-semibold text-primary mx-4 cursor-pointer disabled:opacity-50"
-                      >
-                        {suggestionDone ? "✓ Added to notes" : "Mark as done"}
-                      </button>
-                    </div>
-                  )}
-
-                  {phase === "artifact" && (
-                    <div className="flex-1 flex flex-col gap-6 justify-center py-6">
-                      <p className="text-[20px] font-semibold text-heading tracking-tight text-left px-4">
-                        {script.action.title}
-                      </p>
-                      <div className="bg-primary-light rounded-2xl p-3 flex flex-col gap-4 mx-4">
-                        <div className="flex flex-col gap-3 items-center">
-                          <p className="text-[16px] font-semibold text-heading">Select date</p>
-                          <div className="flex gap-2 w-full">
-                            {script.action.dates.map((d, i) => (
-                              <button
-                                key={d.date}
-                                onClick={() => setSelectedDate(i)}
-                                className={`flex-1 rounded-2xl py-3 flex flex-col items-center cursor-pointer ${
-                                  selectedDate === i ? "bg-primary text-white" : "bg-white text-heading"
-                                }`}
-                              >
-                                <span className="text-[12px]">{d.day}</span>
-                                <span className="text-[18px]">{d.date}</span>
-                                <span className="text-[12px] font-semibold">{d.month}</span>
-                              </button>
-                            ))}
-                          </div>
-                          <button className="flex items-center gap-2 text-[14px] font-semibold text-primary pt-1 cursor-pointer">
-                            <Calendar size={24} /> Pick a date
-                          </button>
-                        </div>
-                        <button
-                          onClick={() => {
-                            setActionDone(true);
-                            setActionDoneAt(seconds);
-                          }}
-                          disabled={actionDone}
-                          className="bg-white h-12 rounded-[10px] flex items-center justify-center text-[14px] font-semibold text-primary cursor-pointer disabled:opacity-50"
-                        >
-                          {actionDone ? "✓ Added to notes" : "Mark as done"}
                         </button>
                       </div>
                     </div>

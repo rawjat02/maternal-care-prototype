@@ -12,21 +12,35 @@ export type DetectedReading = {
   heard_as: string;
 };
 
+// The ASHA's drug kit, fixed by national guidance — the only medicines the
+// model may ever recognise as "given". Doses live in src/data/kitItems.ts,
+// never here: this only identifies WHICH item, never a dose or schedule.
+export type KitItemId = "folic_acid" | "iron_folic_acid" | "calcium" | "albendazole" | "ors";
+
 export type ClassificationResult = {
   checked_symptoms: string[];
   /** Clinical readings (weight, BP, Td injection) just read out loud and not yet captured. */
   readings: DetectedReading[];
+  /** Which fixed kit item the ASHA just gave her, if any, or null — never a dose or a name outside the kit. */
+  kit_item_given: KitItemId | null;
   /** A clinically-notable observation or recommendation worth flagging to the ANM, or null if nothing new. */
   flagged_observation: string | null;
   /** A noteworthy thing said in this window that isn't already covered by a symptom, reading, or flagged observation — for the visit recap. Null if nothing new or if it would just restate those. */
   summary_point: string | null;
-  advance_phase: "none" | "suggestion" | "action";
+  /** "action" = the ASHA is scheduling a CHC/follow-up visit. */
+  advance_phase: "none" | "action";
   reasoning: string;
 };
 
 const READING_LIST = `   - "weight": body weight (e.g. "48 kg")
    - "bp": blood pressure (e.g. "110/70")
    - "td": Td/tetanus injection status (e.g. "Td-1 given on 10 Sep")`;
+
+const KIT_ITEM_LIST = `   - "folic_acid": Folic acid
+   - "iron_folic_acid": Iron and folic acid (often just called "IFA tablets" or "iron tablets")
+   - "calcium": Calcium tablets
+   - "albendazole": Albendazole (deworming)
+   - "ors": ORS`;
 
 const SYSTEM_PROMPT = `You are listening to a live conversation between an ASHA (community health worker) and a pregnant woman or new mother in rural India. The conversation mixes Hindi and English — medicine names, test names, and dates are often said in English even when the rest of the sentence is in Hindi. Treat both languages as equally valid input and reason across the switch; do not require translation.
 
@@ -39,16 +53,17 @@ ${checklistQuestions.map((q) => `   - "${q.id}": ${q.label}`).join("\n")}
 ${READING_LIST}
    Only report a reading that is explicitly stated with a value. Never estimate or infer one.
 
-3. "flagged_observation": one short sentence if something in this window is clinically notable enough that the ANM should be told about it (e.g. a worrying symptom, a low reading, something that contradicts advice already given) — otherwise null. This is advice/concern text, not a restatement of a checked symptom or reading.
+3. "kit_item_given": if the ASHA is actually giving or dispensing one of these fixed kit items right now (not just discussing it in the abstract), report which one:
+${KIT_ITEM_LIST}
+   Otherwise null. Never report an item outside this list, and never invent or state a dose yourself — the app already knows the fixed schedule for each item from national guidance; you only identify which one.
 
-4. "summary_point": one short sentence capturing something worth noting in the visit minutes that ISN'T already captured by checked_symptoms, readings, or flagged_observation (e.g. context about her routine, reassurance given, a plan made) — otherwise null. Never restate a symptom, reading, or flagged observation here.
+4. "flagged_observation": one short sentence if something in this window is clinically notable enough that the ANM should be told about it (e.g. a worrying symptom, a low reading, something that contradicts advice already given) — otherwise null. This is advice/concern text, not a restatement of a checked symptom, reading, or kit item.
 
-5. "advance_phase": whether the conversation has naturally moved past the symptom checklist:
-   - "none": still discussing symptoms, nothing to advance yet
-   - "suggestion": the ASHA has started giving a care recommendation (e.g. medicine dosage, feeding advice)
-   - "action": the ASHA is scheduling a follow-up visit, checkup, or immunisation date
+5. "summary_point": one short sentence capturing something worth noting in the visit minutes that ISN'T already captured by checked_symptoms, readings, kit_item_given, or flagged_observation (e.g. context about her routine, reassurance given, a plan made) — otherwise null. Never restate any of those here.
 
-Only report a symptom as checked if it was clearly asked AND answered in the transcript, not just referenced. Only advance_phase if the dialogue has clearly moved there — do not guess ahead of the conversation. Leave readings empty, and flagged_observation/summary_point null, whenever nothing new and clear was said — most windows will have nothing to report for most fields.
+6. "advance_phase": "action" if the ASHA is actively scheduling a follow-up visit, checkup, or immunisation date right now; otherwise "none". Do not guess ahead of the conversation.
+
+Only report a symptom as checked if it was clearly asked AND answered in the transcript, not just referenced. Leave readings/kit_item_given empty or null, and flagged_observation/summary_point null, whenever nothing new and clear was said — most windows will have nothing to report for most fields.
 
 Respond with reasoning as one short sentence (for debugging), never more.`;
 
@@ -63,6 +78,7 @@ const FEW_SHOT_EXAMPLES: { transcript: string; output: ClassificationResult }[] 
     output: {
       checked_symptoms: ["bleeding", "headache", "swelling"],
       readings: [],
+      kit_item_given: null,
       flagged_observation: null,
       summary_point: null,
       advance_phase: "none",
@@ -80,6 +96,7 @@ const FEW_SHOT_EXAMPLES: { transcript: string; output: ClassificationResult }[] 
         { id: "weight", value: "48 kg", heard_as: "48 kilo" },
         { id: "bp", value: "110/70", heard_as: "110 by 70" },
       ],
+      kit_item_given: null,
       flagged_observation: null,
       summary_point: null,
       advance_phase: "none",
@@ -90,15 +107,17 @@ const FEW_SHOT_EXAMPLES: { transcript: string; output: ClassificationResult }[] 
     transcript: [
       "ASHA: Is the baby moving normally?",
       "Urmi: Yes, especially at night.",
-      "ASHA: Good. Aapka haemoglobin reading last test se — 11.8 g/dl hai, so you're not anaemic. One IFA tablet a day is enough.",
+      "ASHA: Good. Aapka haemoglobin reading last test se — 11.8 g/dl hai, so you're not anaemic.",
+      "ASHA: Yeh lo, iron-folic acid ki goli. Ek roz ek goli lena hai.",
     ].join("\n"),
     output: {
       checked_symptoms: ["movement"],
       readings: [],
+      kit_item_given: "iron_folic_acid",
       flagged_observation: null,
       summary_point: null,
-      advance_phase: "suggestion",
-      reasoning: "Baby's movement was asked and answered; ASHA then recommended IFA tablet dosage.",
+      advance_phase: "none",
+      reasoning: "Baby's movement was asked and answered; ASHA then handed over iron-folic acid tablets.",
     },
   },
   {
@@ -109,6 +128,7 @@ const FEW_SHOT_EXAMPLES: { transcript: string; output: ClassificationResult }[] 
     output: {
       checked_symptoms: [],
       readings: [],
+      kit_item_given: null,
       flagged_observation: "Urmi reports occasional breathlessness at night — flagged for the ANM to review.",
       summary_point: null,
       advance_phase: "none",
@@ -123,6 +143,7 @@ const FEW_SHOT_EXAMPLES: { transcript: string; output: ClassificationResult }[] 
     output: {
       checked_symptoms: [],
       readings: [],
+      kit_item_given: null,
       flagged_observation: null,
       summary_point: "Urmi's mother-in-law is helping with housework so she can rest more.",
       advance_phase: "none",
@@ -137,6 +158,7 @@ const FEW_SHOT_EXAMPLES: { transcript: string; output: ClassificationResult }[] 
     output: {
       checked_symptoms: [],
       readings: [],
+      kit_item_given: null,
       flagged_observation: null,
       summary_point: null,
       advance_phase: "action",
@@ -164,15 +186,20 @@ const RESPONSE_SCHEMA = {
         required: ["id", "value", "heard_as"],
       },
     },
+    kit_item_given: {
+      type: "STRING",
+      enum: ["folic_acid", "iron_folic_acid", "calcium", "albendazole", "ors"],
+      nullable: true,
+    },
     flagged_observation: { type: "STRING", nullable: true },
     summary_point: { type: "STRING", nullable: true },
     advance_phase: {
       type: "STRING",
-      enum: ["none", "suggestion", "action"],
+      enum: ["none", "action"],
     },
     reasoning: { type: "STRING" },
   },
-  required: ["checked_symptoms", "readings", "flagged_observation", "summary_point", "advance_phase", "reasoning"],
+  required: ["checked_symptoms", "readings", "kit_item_given", "flagged_observation", "summary_point", "advance_phase", "reasoning"],
 };
 
 const MODEL = "gemini-3.1-flash-lite";

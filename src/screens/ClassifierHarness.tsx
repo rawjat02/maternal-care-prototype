@@ -82,6 +82,9 @@ export default function ClassifierHarness() {
             ))}
           </ul>
           <p>
+            <span style={{ fontWeight: 600 }}>kit_item_given:</span> {result.kit_item_given ?? "none"}
+          </p>
+          <p>
             <span style={{ fontWeight: 600 }}>flagged_observation:</span> {result.flagged_observation ?? "none"}
           </p>
           <p>
