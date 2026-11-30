@@ -9,10 +9,12 @@
   --color-heading: #222222;
   --color-body: #545659;
   --color-neutral-medium: #686a6e;
+  --color-neutral-300: #bbbec6;
   --color-divider: #d1d3dd;
   --color-neutral-light: #f2f4f9;
   --color-success: #06a345;
   --color-success-bg: #ecf8dc;
+  --color-success-border: #9ddba8;
   --color-danger: #f45252;
   --color-danger-bg: #fff3f2;
   --font-sans: "Noto Sans", ui-sans-serif, system-ui, sans-serif;

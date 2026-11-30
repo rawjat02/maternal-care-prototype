@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { motion } from "motion/react";
+import { motion, AnimatePresence } from "motion/react";
 import { Send, CheckCircle2 } from "lucide-react";
 import StatusBar from "../components/StatusBar";
 import Header from "../components/Header";
@@ -23,7 +23,6 @@ export default function SendToAnm() {
   function handleSend() {
     markSentToAnm(id!, visit.id);
     setSent(true);
-    setTimeout(() => navigate(`/patient/${id}`), 1400);
   }
 
   return (
@@ -34,7 +33,7 @@ export default function SendToAnm() {
       transition={fade.transition}
     >
       <StatusBar />
-      <Header title={`${visit.title} saved`} onBack={() => navigate(`/patient/${id}`)} />
+      <Header title={`${visit.title} saved`} onBack={() => navigate(`/patient/${id}/summary`)} />
 
       <motion.div {...revealUp(0)} className="p-4">
         <div className="bg-neutral-light rounded-[24px] p-4 flex flex-col gap-4">
@@ -52,8 +51,8 @@ export default function SendToAnm() {
             </div>
           </div>
           <button
-            onClick={() => navigate(`/patient/${id}`)}
-            className="bg-white h-12 rounded-2xl flex items-center justify-center text-[16px] font-semibold text-primary cursor-pointer"
+            disabled
+            className="bg-white h-12 rounded-2xl flex items-center justify-center text-[16px] font-semibold text-primary opacity-50 cursor-not-allowed"
           >
             See Details
           </button>
@@ -61,26 +60,49 @@ export default function SendToAnm() {
       </motion.div>
 
       <motion.div {...revealUp(1)} className="mt-auto sticky bottom-0 p-4">
-        <div className="bg-primary-extralight rounded-[24px] p-4 flex flex-col gap-6">
-          {sent ? (
-            <div className="flex flex-col items-center gap-2 py-2">
-              <CheckCircle2 size={28} className="text-success" />
-              <p className="text-[16px] font-semibold text-heading">Sent to Anita Mishra</p>
-            </div>
-          ) : (
-            <>
-              <div className="flex flex-col gap-1 text-center">
-                <p className="text-[16px] font-semibold text-heading">Send to Anita Mishra</p>
-                <p className="text-[14px] text-body">ANM · Rampur PHC</p>
-              </div>
-              <button
-                onClick={handleSend}
-                className="bg-primary text-white rounded-2xl h-16 flex items-center justify-center gap-2 text-[16px] font-semibold cursor-pointer"
+        <div className="bg-primary-extralight rounded-[24px] p-4 flex flex-col gap-6 overflow-hidden">
+          <AnimatePresence mode="wait" initial={false}>
+            {sent ? (
+              <motion.div
+                key="sent"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+                className="flex flex-col items-center gap-3 py-2"
               >
-                <Send size={24} /> Send details to ANM
-              </button>
-            </>
-          )}
+                <CheckCircle2 size={28} className="text-success" />
+                <p className="text-[16px] font-semibold text-heading text-center">
+                  Readings have been shared with Anita Mishra (ANM)
+                </p>
+                <button
+                  onClick={() => navigate(`/patient/${id}`)}
+                  className="bg-primary text-white rounded-2xl h-14 w-full flex items-center justify-center text-[16px] font-semibold cursor-pointer"
+                >
+                  Back to patient details
+                </button>
+              </motion.div>
+            ) : (
+              <motion.div
+                key="send"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+                className="flex flex-col gap-6"
+              >
+                <div className="flex flex-col gap-1 text-center">
+                  <p className="text-[16px] font-semibold text-heading">Send to Anita Mishra</p>
+                  <p className="text-[14px] text-body">ANM · Rampur PHC</p>
+                </div>
+                <button
+                  onClick={handleSend}
+                  className="bg-primary text-white rounded-2xl h-16 flex items-center justify-center gap-2 text-[16px] font-semibold cursor-pointer"
+                >
+                  <Send size={24} /> Send details to ANM
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </motion.div>
     </motion.div>

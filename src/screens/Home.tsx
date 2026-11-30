@@ -10,17 +10,12 @@ type Filter = "all" | "pregnant" | "new-mother";
 
 export default function Home() {
   const navigate = useNavigate();
-  const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [clickedId, setClickedId] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
-    return patients.filter((p) => {
-      if (filter !== "all" && p.category !== filter) return false;
-      if (query && !p.name.toLowerCase().includes(query.toLowerCase())) return false;
-      return true;
-    });
-  }, [query, filter]);
+    return patients.filter((p) => filter === "all" || p.category === filter);
+  }, [filter]);
 
   const groups: { key: "today" | "tomorrow" | "later"; label: string }[] = [
     { key: "today", label: "Visits due today" },
@@ -43,13 +38,12 @@ export default function Home() {
         >
           Women under your care
         </motion.h1>
-        <div className="flex items-center gap-2 h-[52px] bg-white border border-divider rounded-2xl px-3">
+        <div className="flex items-center gap-2 h-[52px] bg-white border border-divider rounded-2xl px-3 opacity-60 cursor-not-allowed">
           <Search size={20} className="text-neutral-medium shrink-0" />
           <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            disabled
             placeholder="Search by name or ABHA ID"
-            className="flex-1 outline-none text-[16px] text-body placeholder:text-body bg-transparent"
+            className="flex-1 outline-none text-[16px] text-body placeholder:text-body bg-transparent cursor-not-allowed"
           />
         </div>
         <div className="flex gap-1.5">

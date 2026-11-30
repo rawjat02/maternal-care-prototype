@@ -8,6 +8,7 @@ export default function Header({
   onBack,
   titleLayoutId,
   revealDelay = 0,
+  showBack = true,
 }: {
   title: string;
   onBack?: () => void;
@@ -15,19 +16,23 @@ export default function Header({
   titleLayoutId?: string;
   /** Delay (seconds) before the back arrow fades in — used to let a preceding card-shell morph settle first. */
   revealDelay?: number;
+  /** False when leaving the page requires going through its primary action instead (e.g. save-and-send). */
+  showBack?: boolean;
 }) {
   const navigate = useNavigate();
   return (
     <div className="flex items-center gap-6 p-4 w-full shrink-0 bg-white">
-      <motion.button
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ duration: 0.3, delay: revealDelay }}
-        onClick={onBack ?? (() => navigate(-1))}
-        className="cursor-pointer text-heading shrink-0"
-      >
-        <ArrowLeft size={20} />
-      </motion.button>
+      {showBack && (
+        <motion.button
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.3, delay: revealDelay }}
+          onClick={onBack ?? (() => navigate(-1))}
+          className="cursor-pointer text-heading shrink-0"
+        >
+          <ArrowLeft size={20} />
+        </motion.button>
+      )}
       {titleLayoutId ? (
         <motion.h1
           layoutId={titleLayoutId}

@@ -9,7 +9,7 @@ export const checklistQuestions = [
   { id: "movement", label: "Is there change in baby's movement?", icon: babyMovement },
   { id: "headache", label: "Does she have severe headache?", icon: headache },
   { id: "swelling", label: "Is there any swelling?", icon: swelling },
-  { id: "tablets", label: "Is the dosage of medicines complete?", icon: tablets },
+  { id: "tablets", label: "Is she taking medicines on time?", icon: tablets },
 ];
 
 export type Suggestion = {
@@ -21,6 +21,32 @@ export type Suggestion = {
 export type ActionItem = {
   title: string;
   dates: { day: string; date: string; month: string }[];
+};
+
+// Visit details, AI suggestions and the discussion summary are no longer
+// seeded per patient — they're captured live from what actually happened in
+// the recording (readings read aloud, symptoms checked, things said worth
+// flagging or noting) and handed to the Meeting notes screen via navigation
+// state. See VisitDetail/RecapPoint below for the shapes Recording.tsx
+// builds and MeetingSummary.tsx renders.
+
+export type VisitDetail = {
+  id: string;
+  label: string;
+  value: string;
+  /** Timestamp in the recording where this reading was heard, e.g. "2:12". */
+  time: string;
+  /** The phrase actually heard in the recording, shown as a hint while editing. */
+  heardAs?: string;
+  /** Plays back the real moment this was captured, when one was kept. */
+  clipUrl?: string;
+};
+
+export type RecapPoint = {
+  time: string;
+  text: string;
+  /** Plays back the real moment this was captured, when one was kept. */
+  clipUrl?: string;
 };
 
 export type VisitScript = {

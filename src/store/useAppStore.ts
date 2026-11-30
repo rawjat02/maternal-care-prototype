@@ -21,6 +21,8 @@ type AppState = {
   markSynced: (patientId: string, visitId: string) => void;
   markSentToAnm: (patientId: string, visitId: string) => void;
   getVisits: (patientId: string) => VisitRecord[];
+  /** Drops every visit recorded this testing session, leaving each patient's seeded past visits untouched. */
+  resetVisits: () => void;
 };
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -64,4 +66,5 @@ export const useAppStore = create<AppState>((set, get) => ({
     }));
   },
   getVisits: (patientId) => get().visitsByPatient[patientId] ?? EMPTY_VISITS,
+  resetVisits: () => set({ visitsByPatient: {} }),
 }));
